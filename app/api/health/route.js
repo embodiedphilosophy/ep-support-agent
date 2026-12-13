@@ -3,6 +3,8 @@
 import { loadKb } from "../../../lib/kb";
 import { lookupAccount } from "../../../lib/lookups";
 import { bridgeConfigured } from "../../../lib/bridge";
+import { callClaude } from "../../../lib/llm";
+import { systemPrompt, tools } from "../../../lib/prompt";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -10,7 +12,7 @@ export const dynamic = "force-dynamic";
 
 const TEST_EMAIL = "jacob@embodiedphilosophy.com";
 
-export async function GET() {
+export async function GET(req) {
   const kb = await loadKb();
   const out = { kb: { source: kb.source, entries: kb.count }, bridge: bridgeConfigured() };
   if (bridgeConfigured()) {
@@ -21,6 +23,15 @@ export async function GET() {
       kit: r.kit?.error || (r.kit?.on_list ? `found (${r.kit.state})` : "not found"),
       members: r.members?.error || `${r.members?.events?.length || 0} events`,
     };
+  }
+  // ?chat=1: one real answer from Ether to a standard question, to check the model and prompt end to end.
+  if (new URL(req.url).searchParams.get("chat") === "1") {
+    const r = await callClaude({
+      system: systemPrompt({ kbText: kb.text, handoffMessage: kb.handoffMessage, verifiedEmail: null, lookupsOn: false }),
+      messages: [{ role: "user", content: "How do I cancel my membership?" }],
+      tools: tools({ lookupsOn: false }),
+    });
+    out.chat = r.content.filter((c) => c.type === "text").map((c) => c.text).join("\n");
   }
   return Response.json(out);
 }
