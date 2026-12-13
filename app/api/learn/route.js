@@ -1,0 +1,87 @@
+// Daily learning job (run by Vercel Cron, see vercel.json).
+// 1. Reads Zendesk tickets solved or closed since the last run.
+// 2. Logs each one in the "Zendesk Log" tab of the EP Support KB sheet.
+// 3. Asks Claude which questions the knowledge base doesn't answer well yet, using Ichha's
+//    actual replies, and adds suggested entries to the Entries tab with Status "Proposed".
+//    Ether never uses a Proposed entry until Ichha changes its Status to Approved.
+import { callClaude } from "../../../lib/llm";
+import { bridgeConfigured, bridgeGet, bridgePost } from "../../../lib/sheet";
+import { solvedTicketsSince, ticketThread, zendeskReadConfigured } from "../../../lib/zendesk";
+
+export const runtime = "nodejs";
+export const maxDuration = 300;
+
+const SKIP_REQUESTERS = /(no-?reply|noreply|mailer-daemon|paypal|stripe|samcart|shopify|uscreen|circle\.so|kit\.com|convertkit|zoom|google|facebook|meta)/i;
+
+function authorised(req) {
+  const secret = process.env.CRON_SECRET;
+  if (!secret) return false;
+  return req.headers.get("authorization") === `Bearer ${secret}`;
+}
+
+const INSTRUCTIONS = `You maintain the knowledge base for Ether, Embodied Philosophy's website support assistant. Embodied Philosophy (EP) is a small online school (Wisdom School, Sādhana School, courses on Circle, a legacy Uscreen platform, SamCart checkout, Kit emails). Ichha is the support person.
+
+You'll get the current knowledge base and some recently solved support tickets, with Ichha's replies and internal notes.
+
+Find questions customers keep asking that the knowledge base doesn't answer, or answers wrongly or out of date, judging by how Ichha actually resolved them. Propose at most 5 entries. Propose nothing if the knowledge base already covers these tickets, if a ticket was one person's unique situation, or if it was spam, a sales pitch or a payment-processor notice.
+
+Rules for each proposal:
+- Write the answer from what Ichha actually told customers. Never invent prices, dates, links, policies or codes.
+- Answers are general: no customer names, emails, order numbers or anything that identifies a person.
+- Write warmly and briefly, in plain text, as Ether would say it to a visitor.
+- If it corrects an existing entry, put that entry's ID in "replaces".
+- "evidence" lists the ticket numbers it is based on, like "#1234, #1301".
+
+Reply with only a JSON object, no other text:
+{"proposals":[{"replaces":"","topic":"","programs":"","platform":"","question":"","phrasings":"","answer":"","notes":"","handoff":"","evidence":""}]}`;
+
+export async function GET(req) {
+  if (!authorised(req)) return new Response("Unauthorized", { status: 401 });
+  if (!bridgeConfigured() || !zendeskReadConfigured()) return Response.json({ error: "not_configured" }, { status: 500 });
+
+  const { cursor } = await bridgeGet({ action: "get_cursor" });
+  const since = cursor || new Date(Date.now() - 7 * 864e5).toISOString();
+  const tickets = await solvedTicketsSince(since, Number(process.env.LEARN_MAX_TICKETS || 40));
+  if (!tickets.length) return Response.json({ since, tickets: 0, proposals: 0 });
+
+  const logRows = [];
+  const forReview = [];
+  for (const t of tickets) {
+    const thread = await ticketThread(t.id);
+    const fromEther = String(t.subject || "").startsWith("[Chat]");
+    const entry = fromEther ? (thread[0]?.text.match(/Knowledge base entry: (\S+)/)?.[1] || "") : "";
+    const replies = thread.filter((c) => c.by !== "Customer").map((c) => `${c.internal ? "[note] " : ""}${c.text}`).join("\n---\n");
+    // Zendesk Log: Ticket | Created (UTC) | Channel | Subject | Status | Tags | Entry (from chat) | From Ether | Replies
+    logRows.push([t.id, t.created_at, t.via?.channel || "", t.subject || "", t.status, (t.tags || []).join(" "), entry, fromEther ? "Yes" : "", replies.slice(0, 45000)]);
+    const requester = thread.find((c) => c.by === "Customer");
+    if (SKIP_REQUESTERS.test(String(t.subject)) || !requester) continue;
+    forReview.push(`TICKET #${t.id} (${t.status}) — ${t.subject}\n` + thread.map((c) => `${c.by}${c.internal ? " (internal note)" : ""}: ${c.text}`).join("\n\n"));
+  }
+  const logged = (await bridgePost("log_tickets", { rows: logRows })).added;
+
+  let proposals = [];
+  if (forReview.length) {
+    const { entries } = await bridgeGet({ action: "all_entries" });
+    const kb = entries
+      .map((e) => `[${e.ID}] (${e.Status}) ${e.Topic} — Q: ${e.Question}\nA: ${e["Public answer"]}${e["Hand to Ichha when"] ? `\nHandoff: ${e["Hand to Ichha when"]}` : ""}`)
+      .join("\n\n");
+    const out = await callClaude({
+      system: INSTRUCTIONS,
+      max_tokens: 4000,
+      messages: [{ role: "user", content: `CURRENT KNOWLEDGE BASE\n\n${kb}\n\nRECENTLY SOLVED TICKETS\n\n${forReview.join("\n\n=====\n\n").slice(0, 150000)}` }],
+    });
+    const text = out.content.filter((c) => c.type === "text").map((c) => c.text).join("");
+    try {
+      proposals = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)).proposals || [];
+    } catch (e) {
+      console.error("Couldn't read proposals", text.slice(0, 500));
+    }
+    proposals = proposals.filter((p) => p.question && p.answer).slice(0, 5);
+    if (proposals.length) await bridgePost("propose", { proposals });
+  }
+
+  // Next run starts after the newest ticket handled.
+  const newest = tickets.reduce((a, t) => (t.updated_at > a ? t.updated_at : a), since);
+  await bridgePost("set_cursor", { cursor: newest });
+  return Response.json({ since, tickets: tickets.length, logged, reviewed: forReview.length, proposals: proposals.length, next_since: newest });
+}
