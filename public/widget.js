@@ -13,13 +13,14 @@
   var KEY = "ep-chat-v1";
   var GREETING = "Hi, I'm Ether, Embodied Philosophy's AI assistant. I can help with course access, recordings, memberships, refunds and more. If I can't help, I'll pass you to Ichha on our support team. What can I help you with?";
 
-  var state = { open: false, busy: false, messages: [] };
+  var state = { open: false, busy: false, messages: [], auth: null };
   try {
     var saved = JSON.parse(sessionStorage.getItem(KEY) || "null");
     if (saved && Array.isArray(saved.messages)) state.messages = saved.messages;
+    if (saved && saved.auth) state.auth = saved.auth;
   } catch (e) {}
   function save() {
-    try { sessionStorage.setItem(KEY, JSON.stringify({ messages: state.messages.slice(-40) })); } catch (e) {}
+    try { sessionStorage.setItem(KEY, JSON.stringify({ messages: state.messages.slice(-40), auth: state.auth })); } catch (e) {}
   }
 
   var host = document.createElement("div");
@@ -118,7 +119,7 @@
     fetch(base + "/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messages: state.messages }),
+      body: JSON.stringify({ messages: state.messages, auth: state.auth }),
     })
       .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, status: r.status, j: j }; }); })
       .then(function (res) {
@@ -127,6 +128,7 @@
           : res.status === 429
             ? "You've sent a lot of messages in a short time. Please wait a few minutes, or email hello@embodiedphilosophy.com."
             : "Sorry, I'm having trouble right now. Please email hello@embodiedphilosophy.com and we'll help.";
+        if (res.ok && res.j.auth) state.auth = res.j.auth;
         state.messages.push({ role: "assistant", content: reply });
         save();
         t.remove();
