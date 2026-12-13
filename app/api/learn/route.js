@@ -5,7 +5,7 @@
 //    actual replies, and adds suggested entries to the Entries tab with Status "Proposed".
 //    Ether never uses a Proposed entry until Ichha changes its Status to Approved.
 import { callClaude } from "../../../lib/llm";
-import { bridgeConfigured, bridgeGet, bridgePost } from "../../../lib/sheet";
+import { bridgeConfigured, rowsToObjects, sheetAppend, sheetGet, sheetSet } from "../../../lib/bridge";
 import { solvedTicketsSince, ticketThread, zendeskReadConfigured } from "../../../lib/zendesk";
 
 export const runtime = "nodejs";
@@ -13,11 +13,14 @@ export const maxDuration = 300;
 
 const SKIP_REQUESTERS = /(no-?reply|noreply|mailer-daemon|paypal|stripe|samcart|shopify|uscreen|circle\.so|kit\.com|convertkit|zoom|google|facebook|meta)/i;
 
+// With CRON_SECRET set, Vercel sends it and nothing else can run the job. Without it, only Vercel's cron
+// user agent is accepted; a repeat run is harmless because it only reads tickets newer than the last one seen.
 function authorised(req) {
   const secret = process.env.CRON_SECRET;
-  if (!secret) return false;
-  return req.headers.get("authorization") === `Bearer ${secret}`;
+  if (secret) return req.headers.get("authorization") === `Bearer ${secret}`;
+  return /vercel-cron/i.test(req.headers.get("user-agent") || "");
 }
+const CURSOR = "'Data Sources'!K1";
 
 const INSTRUCTIONS = `You maintain the knowledge base for Ether, Embodied Philosophy's website support assistant. Embodied Philosophy (EP) is a small online school (Wisdom School, Sādhana School, courses on Circle, a legacy Uscreen platform, SamCart checkout, Kit emails). Ichha is the support person.
 
@@ -35,11 +38,31 @@ Rules for each proposal:
 Reply with only a JSON object, no other text:
 {"proposals":[{"replaces":"","topic":"","programs":"","platform":"","question":"","phrasings":"","answer":"","notes":"","handoff":"","evidence":""}]}`;
 
+// Suggested answers go into Entries as new rows (IDs z01, z02, ...) with Status "Proposed" and Public "No".
+// Ichha approves by changing Status to Approved; Jake decides Public for the Help Centre.
+function proposalRows(head, entries, proposals) {
+  const ids = new Set(entries.map((e) => String(e.ID)));
+  const today = new Date().toISOString().slice(0, 10);
+  let k = 1;
+  return proposals.map((p) => {
+    let id;
+    do { id = `z${String(k++).padStart(2, "0")}`; } while (ids.has(id));
+    ids.add(id);
+    const o = {
+      "ID": id, "Replaces": p.replaces || "", "Topic": p.topic || "", "Programs": p.programs || "All", "Platform": p.platform || "",
+      "Question": p.question, "Other phrasings": p.phrasings || "", "Public answer": p.answer, "Ether notes": p.notes || "",
+      "Hand to Ichha when": p.handoff || "", "Public": "No", "Status": "Proposed", "Owner": "Ichha", "Last reviewed": today,
+      "Open question": p.evidence ? `Suggested from Zendesk tickets ${p.evidence}` : "Suggested from Zendesk tickets",
+    };
+    return head.map((h) => o[h] ?? "");
+  });
+}
+
 export async function GET(req) {
   if (!authorised(req)) return new Response("Unauthorized", { status: 401 });
   if (!bridgeConfigured() || !zendeskReadConfigured()) return Response.json({ error: "not_configured" }, { status: 500 });
 
-  const { cursor } = await bridgeGet({ action: "get_cursor" });
+  const cursor = (await sheetGet("kb", CURSOR))?.[0]?.[0] || "";
   const since = cursor || new Date(Date.now() - 7 * 864e5).toISOString();
   const tickets = await solvedTicketsSince(since, Number(process.env.LEARN_MAX_TICKETS || 40));
   if (!tickets.length) return Response.json({ since, tickets: 0, proposals: 0 });
@@ -57,11 +80,15 @@ export async function GET(req) {
     if (SKIP_REQUESTERS.test(String(t.subject)) || !requester) continue;
     forReview.push(`TICKET #${t.id} (${t.status}) — ${t.subject}\n` + thread.map((c) => `${c.by}${c.internal ? " (internal note)" : ""}: ${c.text}`).join("\n\n"));
   }
-  const logged = (await bridgePost("log_tickets", { rows: logRows })).added;
+  const seen = new Set((await sheetGet("kb", "'Zendesk Log'!A2:A")).map((r) => String(r[0])));
+  const fresh = logRows.filter((r) => !seen.has(String(r[0])));
+  if (fresh.length) await sheetAppend("'Zendesk Log'!A:I", fresh);
+  const logged = fresh.length;
 
   let proposals = [];
   if (forReview.length) {
-    const { entries } = await bridgeGet({ action: "all_entries" });
+    const entryRows = await sheetGet("kb", "Entries!A1:O400");
+    const entries = rowsToObjects(entryRows);
     const kb = entries
       .map((e) => `[${e.ID}] (${e.Status}) ${e.Topic} — Q: ${e.Question}\nA: ${e["Public answer"]}${e["Hand to Ichha when"] ? `\nHandoff: ${e["Hand to Ichha when"]}` : ""}`)
       .join("\n\n");
@@ -77,11 +104,11 @@ export async function GET(req) {
       console.error("Couldn't read proposals", text.slice(0, 500));
     }
     proposals = proposals.filter((p) => p.question && p.answer).slice(0, 5);
-    if (proposals.length) await bridgePost("propose", { proposals });
+    if (proposals.length) await sheetAppend("Entries!A:O", proposalRows(entryRows[0] || [], entries, proposals));
   }
 
   // Next run starts after the newest ticket handled.
   const newest = tickets.reduce((a, t) => (t.updated_at > a ? t.updated_at : a), since);
-  await bridgePost("set_cursor", { cursor: newest });
+  await sheetSet(CURSOR, newest);
   return Response.json({ since, tickets: tickets.length, logged, reviewed: forReview.length, proposals: proposals.length, next_since: newest });
 }

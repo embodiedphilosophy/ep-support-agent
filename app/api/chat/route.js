@@ -2,7 +2,7 @@ import { systemPrompt, tools } from "../../../lib/prompt";
 import { createHandoffTicket } from "../../../lib/zendesk";
 import { loadKb } from "../../../lib/kb";
 import { callClaude, llmConfigured } from "../../../lib/llm";
-import { bridgeConfigured, bridgePost } from "../../../lib/sheet";
+import { bridge, bridgeConfigured, sheetAppend } from "../../../lib/bridge";
 import { lookupAccount, lookupsConfigured } from "../../../lib/lookups";
 import { authConfigured, checkCode, makePending, makeVerified, newCode, normEmail, validEmail, verifiedEmail } from "../../../lib/auth";
 
@@ -62,7 +62,7 @@ export async function POST(req) {
   let verified = verifiedEmail(auth.verified);
   if (!verified) auth.verified = null;
 
-  const lookupsOn = lookupsConfigured() && authConfigured() && bridgeConfigured();
+  const lookupsOn = lookupsConfigured() && authConfigured() && process.env.LOOKUPS !== "off";
   const kb = await loadKb();
   const transcript = messages.map((m) => `${m.role === "user" ? "Visitor" : "Assistant"}: ${m.content}`).join("\n\n");
   let handedOff = false;
@@ -79,7 +79,8 @@ export async function POST(req) {
         if (rateLimited(`code:${ip}`, 4, 60 * 60 * 1000) || rateLimited(`code:${email}`, 3, 60 * 60 * 1000))
           return "Too many codes requested. Ask the visitor to try again in an hour, or offer to hand off to Ichha.";
         const code = newCode();
-        await bridgePost("send_code", { email, code });
+        const sent = await bridge("send_code", { to: email, code });
+        if (sent.status >= 400 || !sent.body?.ok) throw new Error(`send_code ${sent.status}`);
         auth.pending = makePending(email, code);
         return `Code sent to ${email}. It works for 15 minutes.`;
       }
@@ -110,9 +111,9 @@ export async function POST(req) {
         handedOff = true;
         if (bridgeConfigured()) {
           // Handoffs tab: Time | Zendesk ticket | Entry used | Topic | Gap (no entry) | Summary for Ichha | Test run
-          bridgePost("log_handoff", {
-            row: [new Date().toISOString(), String(ticketId), input.entry_used || "", input.topic || "", input.entry_used ? "" : "Yes", input.summary || "", DRY_RUN ? "Yes" : ""],
-          }).catch((e) => console.error("handoff log failed", e));
+          await sheetAppend("Handoffs!A:G", [
+            [new Date().toISOString(), String(ticketId), input.entry_used || "", input.topic || "", input.entry_used ? "" : "Yes", input.summary || "", DRY_RUN ? "Yes" : ""],
+          ]).catch((e) => console.error("handoff log failed", e));
         }
         return `Ticket created (${ticketId}).`;
       }
