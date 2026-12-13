@@ -16,6 +16,8 @@ const SKIP_REQUESTERS = /(no-?reply|noreply|mailer-daemon|paypal|stripe|samcart|
 // With CRON_SECRET set, Vercel sends it and nothing else can run the job. Without it, only Vercel's cron
 // user agent is accepted; a repeat run is harmless because it only reads tickets newer than the last one seen.
 function authorised(req) {
+  // Test deployments sit behind Vercel's own login, so a manual run is allowed there.
+  if (process.env.VERCEL_ENV === "preview" && new URL(req.url).searchParams.get("run") === "1") return true;
   const secret = process.env.CRON_SECRET;
   if (secret) return req.headers.get("authorization") === `Bearer ${secret}`;
   return /vercel-cron/i.test(req.headers.get("user-agent") || "");

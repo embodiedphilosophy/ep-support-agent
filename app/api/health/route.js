@@ -2,7 +2,8 @@
 // Returns only yes/no and counts, for EP's own test address, never anyone's data.
 import { loadKb } from "../../../lib/kb";
 import { lookupAccount } from "../../../lib/lookups";
-import { bridgeConfigured } from "../../../lib/bridge";
+import { bridge, bridgeConfigured } from "../../../lib/bridge";
+import { solvedTicketsSince } from "../../../lib/zendesk";
 import { callClaude } from "../../../lib/llm";
 import { systemPrompt, tools } from "../../../lib/prompt";
 
@@ -32,6 +33,17 @@ export async function GET(req) {
       tools: tools({ lookupsOn: false }),
     });
     out.chat = r.content.filter((c) => c.type === "text").map((c) => c.text).join("\n");
+  }
+  const q = new URL(req.url).searchParams;
+  // ?zendesk=1: how many tickets were solved in the last 7 days (count only).
+  if (q.get("zendesk") === "1") {
+    try { out.zendesk_solved_7d = (await solvedTicketsSince(new Date(Date.now() - 7 * 864e5).toISOString(), 100)).length; }
+    catch (e) { out.zendesk_solved_7d = String(e.message || e); }
+  }
+  // ?sendtest=1 (test deployments only): email a sample code to EP's own address.
+  if (q.get("sendtest") === "1" && process.env.VERCEL_ENV !== "production") {
+    const r = await bridge("send_code", { to: TEST_EMAIL, code: "123456" }).catch((e) => ({ status: 0, body: String(e) }));
+    out.sendtest = r.status === 200 && r.body?.ok ? "sent" : r;
   }
   return Response.json(out);
 }
