@@ -66,8 +66,8 @@ export async function GET(req) {
 
   const raw = String((await sheetGet("kb", CURSOR))?.[0]?.[0] || "");
   const cursor = /^\d{4}-\d{2}-\d{2}T/.test(raw) ? raw : "";
-  const since = cursor || new Date(Date.now() - 7 * 864e5).toISOString();
-  const tickets = await solvedTicketsSince(since, Number(process.env.LEARN_MAX_TICKETS || 30));
+  const since = cursor || new Date(Date.now() - 3 * 864e5).toISOString();
+  const tickets = await solvedTicketsSince(since, Number(process.env.LEARN_MAX_TICKETS || 15));
   if (!tickets.length) return Response.json({ since, tickets: 0, proposals: 0 });
 
   const logRows = [];

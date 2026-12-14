@@ -10,7 +10,7 @@ Ether is Embodied Philosophy's website chat assistant, powered by Claude.
 - `lib/lookups.js`: read-only lookups for the verified email: Circle, SamCart, Kit, and the EP Members sheet (membership joins and cancellations from Uscreen, Circle, Kajabi).
 - `lib/prompt.js`: Ether's instructions and tools.
 - `lib/zendesk.js`: creates a Zendesk ticket for Ichha when Ether hands off (with what Ether found on the account), and reads solved tickets for the learning job.
-- `app/api/learn/route.js`: daily job (`vercel.json`, 06:17 UTC). Reads Zendesk tickets solved since the last run, logs them in the Zendesk Log tab, and adds suggested answers to Entries with Status "Proposed". Ether ignores those until Ichha sets Status to Approved. Its place is kept in 'Data Sources'!Z1.
+- `app/api/learn/route.js`: job that runs twice a day (`vercel.json`, 06:17 and 18:17 UTC, up to 15 tickets each; Zendesk only allows about 10 requests a minute through Make). Reads Zendesk tickets solved since the last run, logs them in the Zendesk Log tab, and adds suggested answers to Entries with Status "Proposed". Ether ignores those until Ichha sets Status to Approved. Its place is kept in 'Data Sources'!Z1.
 
 Claude is reached through Vercel AI Gateway by default, billed to the Vercel team. No API key is needed.
 
@@ -20,6 +20,6 @@ Environment variables:
 - `LOOKUPS=off`: turns account lookups off.
 - `HANDOFF_DRY_RUN`: leave unset while testing (no real tickets). Set to `0` to create real Zendesk tickets.
 - `CRON_SECRET` (optional): if set, only Vercel's cron can run `/api/learn`. Without it, Vercel's cron user agent is accepted; a repeat run only reads newer tickets.
-- `LEARN_MAX_TICKETS`: tickets per daily run, default 40.
+- `LEARN_MAX_TICKETS`: tickets per run, default 15.
 - `GATEWAY_MODEL`: defaults to `anthropic/claude-sonnet-5.5`. `LLM_PROVIDER=anthropic` with `ANTHROPIC_API_KEY` calls Anthropic directly.
 - `ALLOWED_ORIGINS`, `ZENDESK_SUBDOMAIN`.
