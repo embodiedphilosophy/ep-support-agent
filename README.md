@@ -10,7 +10,7 @@ Ether is Embodied Philosophy's website chat assistant, powered by Claude.
 - `lib/lookups.js`: read-only lookups for the verified email: Circle, SamCart, Kit, and the EP Members sheet (membership joins and cancellations from Uscreen, Circle, Kajabi).
 - `lib/prompt.js`: Ether's instructions and tools.
 - `lib/zendesk.js`: creates a Zendesk ticket for Ichha when Ether hands off (with what Ether found on the account), and reads solved tickets for the learning job.
-- `app/api/learn/route.js`: daily job (`vercel.json`, 06:17 UTC). Reads Zendesk tickets solved since the last run, logs them in the Zendesk Log tab, and adds suggested answers to Entries with Status "Proposed". Ether ignores those until Ichha sets Status to Approved. Its place is kept in 'Data Sources'!K1.
+- `app/api/learn/route.js`: daily job (`vercel.json`, 06:17 UTC). Reads Zendesk tickets solved since the last run, logs them in the Zendesk Log tab, and adds suggested answers to Entries with Status "Proposed". Ether ignores those until Ichha sets Status to Approved. Its place is kept in 'Data Sources'!Z1.
 
 Claude is reached through Vercel AI Gateway by default, billed to the Vercel team. No API key is needed.
 

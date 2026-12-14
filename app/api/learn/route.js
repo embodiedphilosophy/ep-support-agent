@@ -22,7 +22,7 @@ function authorised(req) {
   if (secret) return req.headers.get("authorization") === `Bearer ${secret}`;
   return /vercel-cron/i.test(req.headers.get("user-agent") || "");
 }
-const CURSOR = "'Data Sources'!K1";
+const CURSOR = "'Data Sources'!Z1";
 
 const INSTRUCTIONS = `You maintain the knowledge base for Ether, Embodied Philosophy's website support assistant. Embodied Philosophy (EP) is a small online school (Wisdom School, Sādhana School, courses on Circle, a legacy Uscreen platform, SamCart checkout, Kit emails). Ichha is the support person.
 
@@ -64,7 +64,8 @@ export async function GET(req) {
   if (!authorised(req)) return new Response("Unauthorized", { status: 401 });
   if (!bridgeConfigured() || !zendeskReadConfigured()) return Response.json({ error: "not_configured" }, { status: 500 });
 
-  const cursor = (await sheetGet("kb", CURSOR))?.[0]?.[0] || "";
+  const raw = String((await sheetGet("kb", CURSOR))?.[0]?.[0] || "");
+  const cursor = /^\d{4}-\d{2}-\d{2}T/.test(raw) ? raw : "";
   const since = cursor || new Date(Date.now() - 7 * 864e5).toISOString();
   const tickets = await solvedTicketsSince(since, Number(process.env.LEARN_MAX_TICKETS || 40));
   if (!tickets.length) return Response.json({ since, tickets: 0, proposals: 0 });
