@@ -26,7 +26,7 @@ export async function GET(req) {
     };
   }
   // ?chat=1: one real answer from Ether to a standard question, to check the model and prompt end to end.
-  if (new URL(req.url).searchParams.get("chat") === "1") {
+  if (new URL(req.url).searchParams.get("chat") === "1" && process.env.VERCEL_ENV !== "production") {
     const r = await callClaude({
       system: systemPrompt({ kbText: kb.text, handoffMessage: kb.handoffMessage, verifiedEmail: null, lookupsOn: false }),
       messages: [{ role: "user", content: "How do I cancel my membership?" }],
