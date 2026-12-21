@@ -6,6 +6,7 @@
 //    Ether never uses a Proposed entry until Ichha changes its Status to Approved.
 import { callClaude } from "../../../lib/llm";
 import { bridgeConfigured, rowsToObjects, sheetAppend, sheetGet, sheetSet } from "../../../lib/bridge";
+import { kbDbConfigured, dbEntries } from "../../../lib/kbdb";
 import { solvedTicketsSince, ticketThread, zendeskReadConfigured } from "../../../lib/zendesk";
 
 export const runtime = "nodejs";
@@ -60,6 +61,18 @@ function proposalRows(head, entries, proposals) {
   });
 }
 
+// Where suggestions go: to the Ops dashboard (which files them as Proposed for Ichha) when KB_PROPOSE_URL and KB_PROPOSE_KEY are set, otherwise onto the sheet as before
+async function saveProposals(proposals, entryRows, entries) {
+  if (process.env.KB_PROPOSE_URL && process.env.KB_PROPOSE_KEY) {
+    const res = await fetch(process.env.KB_PROPOSE_URL, {
+      method: "POST", headers: { "Content-Type": "application/json", "x-kb-key": process.env.KB_PROPOSE_KEY }, body: JSON.stringify({ proposals }),
+    });
+    if (!res.ok) throw new Error(`The Ops dashboard didn't take the suggestions (${res.status})`);
+    return;
+  }
+  await sheetAppend("Entries!A:O", proposalRows((entryRows && entryRows[0]) || [], entries, proposals));
+}
+
 export async function GET(req) {
   if (!authorised(req)) return new Response("Unauthorized", { status: 401 });
   if (!bridgeConfigured() || !zendeskReadConfigured()) return Response.json({ error: "not_configured" }, { status: 500 });
@@ -90,8 +103,10 @@ export async function GET(req) {
 
   let proposals = [];
   if (forReview.length) {
-    const entryRows = await sheetGet("kb", "Entries!A1:O400");
-    const entries = rowsToObjects(entryRows);
+    // What Ether already knows: the answers database when it's connected, otherwise the sheet
+    const useDb = kbDbConfigured();
+    const entryRows = useDb ? null : await sheetGet("kb", "Entries!A1:O400");
+    const entries = useDb ? await dbEntries(["live", "draft", "proposed"]) : rowsToObjects(entryRows);
     const kb = entries
       .map((e) => `[${e.ID}] (${e.Status}) ${e.Topic} — Q: ${e.Question}\nA: ${e["Public answer"]}${e["Hand to Ichha when"] ? `\nHandoff: ${e["Hand to Ichha when"]}` : ""}`)
       .join("\n\n");
@@ -107,7 +122,7 @@ export async function GET(req) {
       console.error("Couldn't read proposals", text.slice(0, 500));
     }
     proposals = proposals.filter((p) => p.question && p.answer).slice(0, 5);
-    if (proposals.length) await sheetAppend("Entries!A:O", proposalRows(entryRows[0] || [], entries, proposals));
+    if (proposals.length) await saveProposals(proposals, entryRows, entries);
   }
 
   // Next run starts after the newest ticket handled.
