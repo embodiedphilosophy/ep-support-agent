@@ -3,6 +3,7 @@ import { createHandoffTicket } from "../../../lib/zendesk";
 import { loadKb } from "../../../lib/kb";
 import { callClaude, llmConfigured } from "../../../lib/llm";
 import { bridge, bridgeConfigured, sheetAppend } from "../../../lib/bridge";
+import { reportFault } from "../../../lib/faultreport";
 import { lookupAccount, lookupsConfigured } from "../../../lib/lookups";
 import { authConfigured, checkCode, makePending, makeVerified, newCode, normEmail, validEmail, verifiedEmail } from "../../../lib/auth";
 
@@ -109,6 +110,7 @@ export async function POST(req) {
         const lookup = lastLookup || (verified && lookupsOn ? await lookupAccount(verified).catch(() => null) : null);
         ticketId = DRY_RUN ? "TEST" : await createHandoffTicket({ ...input, transcript, verifiedEmail: verified, lookup });
         handedOff = true;
+        if (input.system_fault && !DRY_RUN) await reportFault(input.system_fault, ticketId);
         if (bridgeConfigured()) {
           // Handoffs tab: Time | Zendesk ticket | Entry used | Topic | Gap (no entry) | Summary for Ichha | Test run
           await sheetAppend("Handoffs!A:G", [
